@@ -1,0 +1,19 @@
+[package]
+name = "brave-adblock-jni"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "brave_adblock_jni"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+jni = "0.21.1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = "symbols"

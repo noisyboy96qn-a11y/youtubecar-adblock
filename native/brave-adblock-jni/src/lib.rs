@@ -1,16 +1,8 @@
-//! Minimal Android JNI bridge around Brave's adblock-rust engine.
+//! Phase 2 JNI bridge around Brave's adblock-rust engine.
 //!
-//! JNI contract for com.otonoj1301.ytcar.mod.BraveAdblockNative:
-//!   nativeCreate(String rules) -> long
-//!   nativeShouldBlock(long handle, String url, String sourceUrl,
-//!                     String requestType, String method) -> int
-//!   nativeDestroy(long handle) -> void
-//!
-//! nativeShouldBlock return values:
-//!   1 = block
-//!   0 = allow
-//!  -1 = engine unavailable, malformed request or internal error.
-//! The caller must treat -1 as a signal to use the legacy fallback.
+//! The filter engine is immutable after construction. A registry RwLock protects
+//! handle lookup/removal; each request clones an Arc<Engine> and evaluates without
+//! a global engine mutex, allowing concurrent WebView callbacks.
 
 use adblock::{
     Engine,
@@ -19,25 +11,25 @@ use adblock::{
 };
 use jni::{
     JNIEnv,
-    objects::{JClass, JString},
+    objects::{JByteArray, JClass, JString},
     sys::{jint, jlong},
 };
 use std::{
     collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, OnceLock, RwLock,
         atomic::{AtomicI64, Ordering},
     },
 };
 
-type SharedEngine = Arc<Mutex<Engine>>;
+type SharedEngine = Arc<Engine>;
 
 static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
-static ENGINES: OnceLock<Mutex<HashMap<i64, SharedEngine>>> = OnceLock::new();
+static ENGINES: OnceLock<RwLock<HashMap<i64, SharedEngine>>> = OnceLock::new();
 
-fn registry() -> &'static Mutex<HashMap<i64, SharedEngine>> {
-    ENGINES.get_or_init(|| Mutex::new(HashMap::new()))
+fn registry() -> &'static RwLock<HashMap<i64, SharedEngine>> {
+    ENGINES.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 fn string_from_java(
@@ -61,9 +53,8 @@ fn insert_engine(engine: Engine) -> Result<i64, ()> {
     if handle <= 0 {
         return Err(());
     }
-    let shared = Arc::new(Mutex::new(engine));
-    let mut map = registry().lock().map_err(|_| ())?;
-    map.insert(handle, shared);
+    let mut map = registry().write().map_err(|_| ())?;
+    map.insert(handle, Arc::new(engine));
     Ok(handle)
 }
 
@@ -71,7 +62,7 @@ fn get_engine(handle: i64) -> Result<SharedEngine, ()> {
     if handle <= 0 {
         return Err(());
     }
-    let map = registry().lock().map_err(|_| ())?;
+    let map = registry().read().map_err(|_| ())?;
     map.get(&handle).cloned().ok_or(())
 }
 
@@ -79,7 +70,7 @@ fn remove_engine(handle: i64) {
     if handle <= 0 {
         return;
     }
-    if let Ok(mut map) = registry().lock() {
+    if let Ok(mut map) = registry().write() {
         map.remove(&handle);
     }
 }
@@ -91,13 +82,19 @@ fn should_block(
     request_type: &str,
     method: &str,
 ) -> Result<bool, ()> {
-    let shared = get_engine(handle)?;
+    // Only hold the registry read lock long enough to clone the Arc.
+    // Engine matching itself happens without a global lock.
+    let engine = get_engine(handle)?;
     let request = Request::new(url, source_url, request_type, method).map_err(|_| ())?;
-    let engine = shared.lock().map_err(|_| ())?;
     Ok(engine.check_network_request(&request).should_block())
 }
 
-/// Initialize an immutable engine from newline-separated ABP/uBO-compatible rules.
+fn create_from_utf8_bytes(bytes: Vec<i8>) -> Result<Engine, ()> {
+    let utf8: Vec<u8> = bytes.into_iter().map(|value| value as u8).collect();
+    let text = String::from_utf8(utf8).map_err(|_| ())?;
+    Ok(create_engine(text))
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeCreate(
     mut env: JNIEnv,
@@ -108,13 +105,36 @@ pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeCr
         let Ok(rule_text) = string_from_java(&mut env, rules) else {
             return 0;
         };
-        let engine = create_engine(rule_text);
+        insert_engine(create_engine(rule_text)).unwrap_or(0)
+    }))
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeCreateBytes(
+    env: JNIEnv,
+    _class: JClass,
+    rules: JByteArray,
+) -> jlong {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(length) = env.get_array_length(&rules) else {
+            return 0;
+        };
+        if length <= 0 {
+            return 0;
+        }
+        let mut bytes = vec![0i8; length as usize];
+        if env.get_byte_array_region(&rules, 0, &mut bytes).is_err() {
+            return 0;
+        }
+        let Ok(engine) = create_from_utf8_bytes(bytes) else {
+            return 0;
+        };
         insert_engine(engine).unwrap_or(0)
     }))
     .unwrap_or(0)
 }
 
-/// Check a WebView request. See the module-level return-value contract.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeShouldBlock(
     mut env: JNIEnv,
@@ -148,7 +168,6 @@ pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeSh
     .unwrap_or(-1)
 }
 
-/// Remove an engine. In-flight checks retain their Arc and complete safely.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeDestroy(
     _env: JNIEnv,
@@ -163,9 +182,7 @@ mod tests {
     use super::*;
     use std::thread;
 
-    const RULES: &str = "||ads.example^
-@@||ads.example/allowed^
-";
+    const RULES: &str = "||ads.example^\n@@||ads.example/allowed^\n";
 
     fn test_engine() -> Engine {
         create_engine(RULES.to_string())
@@ -198,32 +215,50 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_url_without_panicking() {
-        let engine = test_engine();
-        assert!(Request::new("not a URL", "https://publisher.example/", "script", "GET").is_err());
-        drop(engine);
+    fn honours_first_party_context() {
+        let request = Request::new(
+            "https://cdn.publisher.example/player.js",
+            "https://www.publisher.example/watch",
+            "script",
+            "GET",
+        )
+        .expect("request should parse");
+        assert!(!request.is_third_party);
     }
 
     #[test]
-    fn engine_can_be_shared_across_threads_with_serialized_access() {
-        let engine = Arc::new(Mutex::new(test_engine()));
+    fn no_source_context_is_not_assumed_first_party() {
+        let request = Request::new("https://ads.example/banner.js", "", "script", "GET")
+            .expect("request should parse");
+        assert!(request.is_third_party);
+    }
+
+    #[test]
+    fn rejects_invalid_url_without_panicking() {
+        assert!(Request::new("not a URL", "https://publisher.example/", "script", "GET",).is_err());
+    }
+
+    #[test]
+    fn engine_can_be_shared_concurrently_without_global_engine_mutex() {
+        let engine = Arc::new(test_engine());
         let mut workers = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..16 {
             let engine = Arc::clone(&engine);
             workers.push(thread::spawn(move || {
-                let request = Request::new(
-                    "https://ads.example/banner.js",
-                    "https://publisher.example/",
-                    "script",
-                    "GET",
-                )
-                .expect("request should parse");
-                let guard = engine.lock().expect("engine mutex should not be poisoned");
-                guard.check_network_request(&request).should_block()
+                for _ in 0..100 {
+                    let request = Request::new(
+                        "https://ads.example/banner.js",
+                        "https://publisher.example/",
+                        "script",
+                        "GET",
+                    )
+                    .expect("request should parse");
+                    assert!(engine.check_network_request(&request).should_block());
+                }
             }));
         }
         for worker in workers {
-            assert!(worker.join().expect("worker should not panic"));
+            worker.join().expect("worker should not panic");
         }
     }
 
@@ -233,5 +268,20 @@ mod tests {
         assert!(get_engine(handle).is_ok());
         remove_engine(handle);
         assert!(get_engine(handle).is_err());
+    }
+
+    #[test]
+    fn allow_rules_are_not_overridden_by_legacy_path() {
+        let engine = test_engine();
+        let request = Request::new(
+            "https://ads.example/allowed/content.js",
+            "https://publisher.example/",
+            "script",
+            "GET",
+        )
+        .expect("request should parse");
+        let result = engine.check_network_request(&request);
+        assert!(!result.should_block());
+        assert!(result.exception.is_some());
     }
 }

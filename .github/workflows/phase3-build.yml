@@ -1,0 +1,81 @@
+name: YouTubeCar Brave Adblock — Phase 3
+
+on:
+  push:
+    branches:
+      - phase3/from-phase2-user-validated
+    paths:
+      - "src/com/otonoj1301/ytcar/mod/**"
+      - "tests/java/**"
+      - "scripts/build_phase3_candidate.sh"
+      - ".github/workflows/phase3-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  host-tests:
+    name: Java WebView-context regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Compile standalone context-store tests
+        run: |
+          set -euo pipefail
+          mkdir -p build/java-tests
+          javac --release 8 -encoding UTF-8 -d build/java-tests \
+            src/com/otonoj1301/ytcar/mod/WebViewFrameContextStore.java \
+            tests/java/com/otonoj1301/ytcar/mod/WebViewFrameContextStoreTest.java
+      - name: Run isolation and concurrency tests
+        run: java -cp build/java-tests com.otonoj1301.ytcar.mod.WebViewFrameContextStoreTest
+
+  build-apk-candidate:
+    name: Rebuild Phase 3 APK from the locked Phase 2 candidate
+    needs: host-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android build tools
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+      - name: Download exact user-validated Phase 2 APK
+        uses: actions/download-artifact@v4
+        with:
+          name: YoutubeCar-v17-BraveAdblock-Phase2
+          path: build/phase2
+          repository: ${{ github.repository }}
+          run-id: 51337573748
+          github-token: ${{ github.token }}
+      - name: Verify Phase 2 artifact identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s build/phase2/YoutubeCar-v17-BraveAdblock-Phase2.apk
+          grep -q '^1212b45750d63c351f22c93ef4ad8f2fd2c0e440110ba1b7014616ff97b81380 ' build/phase2/phase2-candidate-sha256.txt
+          echo "Phase 2 APK source identity matches the user-validated SHA-256."
+      - name: Build, align, sign and verify Phase 3 APK
+        env:
+          WORK_DIR: ${{ github.workspace }}/build/phase3
+          BASELINE_APK: ${{ github.workspace }}/build/phase2/YoutubeCar-v17-BraveAdblock-Phase2.apk
+        run: bash scripts/build_phase3_candidate.sh
+      - name: Upload Phase 3 APK candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: YoutubeCar-v17-BraveAdblock-Phase3
+          path: |
+            dist/YoutubeCar-v17-BraveAdblock-Phase3.apk
+            dist/PHASE3-BUILD-NOTES.txt
+            dist/phase3-candidate-sha256.txt
+          if-no-files-found: error
+          retention-days: 14

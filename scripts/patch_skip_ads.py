@@ -31,9 +31,13 @@ replacement = r'''    var mutedAdVideo = null;
     var lastAdSkipButton = null;
     var lastAdSkipAt = 0;
     var lastAdState = false;
+    var lastAdDiagnosticAt = 0;
     var adDomObserver = null;
     var adMutationTimer = null;
-    var adSkipDiagnostics = {active: false, button: '', lastAction: '', lastActionAt: 0};
+    var adSkipDiagnostics = {
+      active: false, button: '', lastAction: '', lastActionAt: 0,
+      lastDetectionAt: 0, lastError: ''
+    };
     window.__YTCarAdSkipState = adSkipDiagnostics;
 
     function getYoutubePlayer() {
@@ -41,66 +45,156 @@ replacement = r'''    var mutedAdVideo = null;
         document.querySelector('.html5-video-player, ytm-player, .player-container');
     }
 
-    function isUsableSkipButton(button) {
-      if (!button || !button.isConnected || button.disabled ||
-          button.getAttribute('aria-disabled') === 'true') return false;
-      var style;
-      try { style = window.getComputedStyle(button); } catch (e) { return false; }
-      if (!style || style.display === 'none' || style.visibility === 'hidden' ||
-          Number(style.opacity) === 0) return false;
+    function isVisibleSkipTarget(element) {
+      if (!element || !element.isConnected) return false;
+      if (element.disabled || element.getAttribute('disabled') !== null ||
+          element.getAttribute('aria-disabled') === 'true') return false;
+      var current = element;
+      while (current && current !== document.documentElement) {
+        var style;
+        try { style = window.getComputedStyle(current); } catch (e) { return false; }
+        if (!style || style.display === 'none' || style.visibility === 'hidden' ||
+            Number(style.opacity) === 0 || style.pointerEvents === 'none') return false;
+        current = current.parentElement;
+      }
       try {
-        var rect = button.getBoundingClientRect();
+        var rect = element.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0;
-      } catch (e) { return false; }
+      } catch (e) {
+        return false;
+      }
     }
 
-    function findYoutubeSkipButton(player) {
+    function normalizeSkipLabel(value) {
+      return String(value || '')
+        .replace(/[\u200b-\u200f\u202a-\u202e\ufeff]/g, '')
+        .replace(/[›»▸▶►|]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLocaleLowerCase();
+    }
+
+    function hasSkipLabel(element, allowNextLabel) {
+      if (!element) return false;
+      var labels = [
+        element.getAttribute('aria-label'),
+        element.getAttribute('title'),
+        element.getAttribute('data-tooltip-text'),
+        element.getAttribute('data-tooltip-content'),
+        element.getAttribute('data-title-no-tooltip'),
+        element.innerText,
+        element.textContent
+      ];
+      for (var i = 0; i < labels.length; i++) {
+        var label = normalizeSkipLabel(labels[i]);
+        if (!label) continue;
+        if (/^(bỏ qua|bỏ qua quảng cáo|skip|skip ad|skip ads)(\s|$)/i.test(label)) return true;
+        // YouTube has recently tested alternate "Next" copy in the same ad
+        // skip position. Only accept it when the player is already in ad state.
+        if (allowNextLabel && /^(next|next video|tiếp theo)(\s|$)/i.test(label)) return true;
+      }
+      return false;
+    }
+
+    function getClickableSkipTarget(element) {
+      if (!element) return null;
+      try {
+        var clickable = element.closest(
+          'button, [role="button"], tp-yt-paper-button, .ytp-ad-skip-button, ' +
+          '.ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot, ' +
+          '.ytp-ad-skip-button-container, [class*="skip-ad" i], [class*="ad-skip" i]'
+        );
+        return clickable || element;
+      } catch (e) {
+        return element;
+      }
+    }
+
+    function findYoutubeSkipButton(player, adAlreadyActive) {
       var selectors = [
-        '.ytp-ad-skip-button:not([disabled])',
-        '.ytp-ad-skip-button-modern:not([disabled])',
-        '.ytp-skip-ad-button:not([disabled])',
-        '.ytp-ad-skip-button-slot button:not([disabled])',
-        '.ytp-ad-skip-button-container button:not([disabled])',
-        'ytm-ad-skip-button-renderer button:not([disabled])',
-        'ytm-ad-skip-button button:not([disabled])',
-        '.ytm-skip-button:not([disabled])',
-        'button[aria-label*="Skip ad" i]:not([disabled])',
-        'button[aria-label*="Bỏ qua quảng cáo" i]:not([disabled])'
+        '.ytp-ad-skip-button-modern',
+        '.ytp-skip-ad-button',
+        '.ytp-ad-skip-button',
+        '.ytp-ad-skip-button-slot',
+        '.ytp-ad-skip-button-container',
+        '.videoAdUiSkipButton',
+        '.ytp-skip-ad',
+        'ytm-skip-ad-button-renderer',
+        'ytm-ad-skip-button-renderer',
+        'ytm-skip-ad-renderer',
+        '[class*="skip-ad" i]',
+        '[class*="ad-skip" i]',
+        '[id*="skip-button" i]',
+        '[data-tooltip-content*="skip" i]',
+        '[data-title-no-tooltip*="skip" i]',
+        '[aria-label*="skip" i]',
+        '[aria-label*="bỏ qua" i]'
       ];
       var roots = player ? [player, document] : [document];
+      var seen = [];
       for (var r = 0; r < roots.length; r++) {
         for (var s = 0; s < selectors.length; s++) {
-          var candidates;
-          try { candidates = roots[r].querySelectorAll(selectors[s]); } catch (e) { continue; }
-          for (var i = 0; i < candidates.length; i++) {
-            if (isUsableSkipButton(candidates[i])) return candidates[i];
+          var nodes;
+          try { nodes = roots[r].querySelectorAll(selectors[s]); } catch (e) { continue; }
+          for (var i = 0; i < nodes.length; i++) {
+            var target = getClickableSkipTarget(nodes[i]);
+            if (seen.indexOf(target) >= 0) continue;
+            seen.push(target);
+            if (hasSkipLabel(target, adAlreadyActive) && isVisibleSkipTarget(target)) return target;
+            // A known YouTube skip class is sufficient even if the label is icon-only.
+            if (isVisibleSkipTarget(target) &&
+                target.matches('.ytp-ad-skip-button-modern, .ytp-skip-ad-button, ' +
+                  '.ytp-ad-skip-button, .ytp-ad-skip-button-slot, .ytp-ad-skip-button-container, ' +
+                  '.videoAdUiSkipButton, .ytp-skip-ad')) return target;
           }
+        }
+      }
+
+      // Mobile and localized variants sometimes expose only visible text, not
+      // the historical ytp class or an English aria-label. Scan player controls.
+      if (player) {
+        var controls;
+        try {
+          controls = player.querySelectorAll('button, [role="button"], [tabindex], tp-yt-paper-button');
+        } catch (e) {
+          controls = [];
+        }
+        for (var j = 0; j < controls.length; j++) {
+          var candidate = getClickableSkipTarget(controls[j]);
+          if (seen.indexOf(candidate) >= 0) continue;
+          seen.push(candidate);
+          if (hasSkipLabel(candidate, adAlreadyActive) && isVisibleSkipTarget(candidate)) return candidate;
         }
       }
       return null;
     }
 
-    function youtubeAdIsActive(player, skipButton) {
-      if (skipButton) return true;
+    function playerHasAdMarker(player) {
       if (!player) return false;
       var classes = player.classList;
       if (classes && (classes.contains('ad-showing') || classes.contains('ad-interrupting'))) return true;
-      var markers = player.querySelectorAll(
-        '.ytp-ad-player-overlay, .ytp-ad-player-overlay-instream-info, ' +
-        '.ytp-ad-preview-container, .ytp-ad-text'
-      );
-      for (var i = 0; i < markers.length; i++) {
-        var marker = markers[i];
-        var style;
-        try { style = window.getComputedStyle(marker); } catch (e) { continue; }
-        if (!style || style.display === 'none' || style.visibility === 'hidden' ||
-            Number(style.opacity) === 0) continue;
-        try {
-          var rect = marker.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) return true;
-        } catch (e) {}
-      }
+      var markerSelector = [
+        '.ytp-ad-player-overlay',
+        '.ytp-ad-player-overlay-instream-info',
+        '.ytp-ad-preview-container',
+        '.ytp-ad-text',
+        '.ytp-ad-simple-ad-badge',
+        '.ytp-ad-skip-button-slot',
+        '.ytp-ad-skip-button-modern',
+        '.videoAdUiSkipButton',
+        '.ytp-ad-persistent-progress-bar-container'
+      ].join(', ');
+      try {
+        var markers = player.querySelectorAll(markerSelector);
+        for (var i = 0; i < markers.length; i++) {
+          if (isVisibleSkipTarget(markers[i])) return true;
+        }
+      } catch (e) {}
       return false;
+    }
+
+    function youtubeAdIsActive(player, skipButton) {
+      return !!skipButton || playerHasAdMarker(player);
     }
 
     function restoreYoutubeAdAudio(video) {
@@ -120,27 +214,58 @@ replacement = r'''    var mutedAdVideo = null;
       mutedAdVideo = null;
     }
 
+    function clickYoutubeSkipButton(button) {
+      if (!button || !isVisibleSkipTarget(button)) return false;
+      try {
+        if (typeof button.focus === 'function') button.focus();
+        if (typeof button.click === 'function') {
+          button.click();
+        } else {
+          button.dispatchEvent(new MouseEvent('click', {
+            bubbles: true, cancelable: true, view: window
+          }));
+        }
+        return true;
+      } catch (error) {
+        adSkipDiagnostics.lastError = String(error && error.message || error);
+        console.warn('[YTCar SkipAds] skip click failed', error);
+        return false;
+      }
+    }
+
     function handleYoutubeAds() {
       var player = getYoutubePlayer();
-      var v = document.querySelector('video');
-      var skipButton = findYoutubeSkipButton(player);
+      var v = document.querySelector('video.html5-main-video, video');
+      var adAlreadyActive = playerHasAdMarker(player);
+      var skipButton = findYoutubeSkipButton(player, adAlreadyActive);
       var isAd = youtubeAdIsActive(player, skipButton);
+      var now = Date.now();
+
       adSkipDiagnostics.active = isAd;
       adSkipDiagnostics.button = skipButton ?
-        (skipButton.className || skipButton.getAttribute('aria-label') || 'skip-button') : '';
+        (skipButton.getAttribute('aria-label') || skipButton.innerText ||
+          skipButton.textContent || skipButton.className || 'skip-button') : '';
+      adSkipDiagnostics.lastDetectionAt = now;
+      if (document.documentElement) {
+        document.documentElement.setAttribute('data-ytcar-ad-active', isAd ? '1' : '0');
+        document.documentElement.setAttribute('data-ytcar-skip-button',
+          skipButton ? normalizeSkipLabel(adSkipDiagnostics.button).slice(0, 48) : '');
+      }
 
       if (isAd) {
         if (!lastAdState) console.info('[YTCar SkipAds] YouTube ad detected');
 
-        if (skipButton && (skipButton !== lastAdSkipButton || Date.now() - lastAdSkipAt >= 1200)) {
-          try {
-            skipButton.click();
+        if (skipButton && (skipButton !== lastAdSkipButton || now - lastAdSkipAt >= 850)) {
+          if (clickYoutubeSkipButton(skipButton)) {
             lastAdSkipButton = skipButton;
-            lastAdSkipAt = Date.now();
+            lastAdSkipAt = now;
             adSkipDiagnostics.lastAction = 'click-skip';
-            adSkipDiagnostics.lastActionAt = lastAdSkipAt;
-            console.info('[YTCar SkipAds] clicked skip control');
-          } catch (e) {}
+            adSkipDiagnostics.lastActionAt = now;
+            console.info('[YTCar SkipAds] clicked skip control:', adSkipDiagnostics.button);
+          }
+        } else if (!skipButton && now - lastAdDiagnosticAt >= 3000) {
+          lastAdDiagnosticAt = now;
+          console.info('[YTCar SkipAds] ad active; waiting for enabled skip control');
         }
 
         if (v) {
@@ -149,14 +274,16 @@ replacement = r'''    var mutedAdVideo = null;
             wasAdMuted = true;
             mutedAdVideo = v;
           }
-          // Retain the original seek-to-end fallback only when an ad is
-          // positively identified and no usable skip control is present.
-          if (!skipButton && Number.isFinite(v.duration) && v.duration > 0.5 &&
-              v.duration <= 180 && v.readyState >= 2 && v.currentTime < v.duration - 0.2) {
+          // Never seek the main video. Seek-to-end is only retained for a
+          // positively identified ad video when no skip control exists.
+          if (!skipButton && v.classList.contains('ad-showing') &&
+              Number.isFinite(v.duration) && v.duration > 0.5 &&
+              v.duration <= 180 && v.readyState >= 2 &&
+              v.currentTime < v.duration - 0.2) {
             try {
               v.currentTime = v.duration - 0.1;
               adSkipDiagnostics.lastAction = 'seek-ad-end';
-              adSkipDiagnostics.lastActionAt = Date.now();
+              adSkipDiagnostics.lastActionAt = now;
             } catch (e) {}
           }
         }
@@ -174,18 +301,16 @@ replacement = r'''    var mutedAdVideo = null;
       if (adDomObserver || !document.documentElement || typeof MutationObserver === 'undefined') return;
       adDomObserver = new MutationObserver(function () {
         if (adMutationTimer !== null) return;
-        // Coalesce high-volume YouTube DOM changes; the 250 ms poll below
-        // remains a second detection path if a mutation is missed.
         adMutationTimer = window.setTimeout(function () {
           adMutationTimer = null;
           handleYoutubeAds();
-        }, 120);
+        }, 100);
       });
       adDomObserver.observe(document.documentElement, {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['class', 'aria-label', 'disabled', 'aria-disabled']
+        attributeFilter: ['class', 'aria-label', 'disabled', 'aria-disabled', 'data-tooltip-content']
       });
     }'''
 

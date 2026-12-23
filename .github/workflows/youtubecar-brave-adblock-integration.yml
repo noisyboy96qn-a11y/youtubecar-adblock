@@ -1,0 +1,276 @@
+name: YouTubeCar Brave Adblock APK Integration POC
+
+on:
+  push:
+    branches:
+      - poc/brave-rust-jni
+    paths:
+      - "native/brave-adblock-jni/**"
+      - "src/**"
+      - "scripts/**"
+      - ".github/workflows/youtubecar-brave-adblock-integration.yml"
+      - "YoutubeCar-v17-Personal-PhoneMedia-Unlocked.apk"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Rust host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format check
+        working-directory: native/brave-adblock-jni
+        run: cargo fmt --all -- --check
+      - name: Unit tests
+        working-directory: native/brave-adblock-jni
+        run: cargo test --all-targets --verbose
+      - name: Clippy
+        working-directory: native/brave-adblock-jni
+        run: cargo clippy --all-targets -- -D warnings
+
+  android-native-build:
+    name: Android JNI library (${ matrix.abi }})
+    needs: host-tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+          - abi: x86_64
+            target: x86_64-linux-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${ matrix.target }}
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+      - name: Install Android NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Build native JNI library
+        working-directory: native/brave-adblock-jni
+        env:
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: aarch64-linux-android28-clang
+          CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER: armv7a-linux-androideabi28-clang
+          CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER: x86_64-linux-android28-clang
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$TOOLCHAIN:$PATH"
+          cargo build --release --target "${ matrix.target }}"
+          mkdir -p "dist/${ matrix.abi }}"
+          cp "target/${ matrix.target }}/release/libbrave_adblock_jni.so" "dist/${ matrix.abi }}/"
+          llvm-nm -D "dist/${ matrix.abi }}/libbrave_adblock_jni.so" | grep -E "Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_native(Create|ShouldBlock|Destroy)"
+      - name: Upload ABI library
+        uses: actions/upload-artifact@v4
+        with:
+          name: brave-adblock-jni-${ matrix.abi }}
+          path: native/brave-adblock-jni/dist/${ matrix.abi }}/libbrave_adblock_jni.so
+          if-no-files-found: error
+          retention-days: 7
+
+  build-apk-candidate:
+    name: Patch and build YouTubeCar APK candidate
+    needs: android-native-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android build tools
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+      - name: Install Apktool and archive tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apktool zip unzip curl python3
+          apktool --version
+      - name: Download native libraries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: brave-adblock-jni-*
+          path: build/integration/native-downloads
+          merge-multiple: false
+      - name: Arrange ABI libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/integration/native/arm64-v8a build/integration/native/armeabi-v7a build/integration/native/x86_64 build/integration/filters
+          cp build/integration/native-downloads/brave-adblock-jni-arm64-v8a/libbrave_adblock_jni.so build/integration/native/arm64-v8a/
+          cp build/integration/native-downloads/brave-adblock-jni-armeabi-v7a/libbrave_adblock_jni.so build/integration/native/armeabi-v7a/
+          cp build/integration/native-downloads/brave-adblock-jni-x86_64/libbrave_adblock_jni.so build/integration/native/x86_64/
+      - name: Download maintained filter lists
+        shell: bash
+        run: |
+          set -euo pipefail
+          FILTERS=build/integration/filters
+          curl -fL --retry 5 --retry-delay 2 --connect-timeout 30 --max-time 180 \
+            https://easylist.to/easylist/easylist.txt -o "$FILTERS/easylist.txt"
+          curl -fL --retry 5 --retry-delay 2 --connect-timeout 30 --max-time 180 \
+            https://easylist.to/easylist/easyprivacy.txt -o "$FILTERS/easyprivacy.txt"
+          curl -fL --retry 5 --retry-delay 2 --connect-timeout 30 --max-time 180 \
+            https://raw.githubusercontent.com/brave/adblock-lists/master/brave-unbreak.txt -o "$FILTERS/brave-unbreak.txt"
+          for f in "$FILTERS"/*.txt; do
+            test -s "$f"
+            echo "$(basename "$f"): $(wc -c < "$f") bytes"
+          done
+      - name: Build patched, aligned and signed APK
+        env:
+          WORK_DIR: ${ github.workspace }}/build/integration
+        run: bash scripts/build_brave_candidate.sh
+      - name: Upload YouTubeCar Brave APK candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: YoutubeCar-v17-BraveAdblock-POC
+          path: |
+            dist/YoutubeCar-v17-BraveAdblock-POC.apk
+            dist/BUILD-NOTES.txt
+            dist/candidate-sha256.txt
+            dist/filter-sha256.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  android-emulator-candidate-smoke:
+    name: Install and launch integrated APK on Android Emulator
+    needs: build-apk-candidate
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK and AOSP ATD image
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0 emulator system-images;android-34;aosp_atd;x86_64"
+      - name: Download integrated APK candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: YoutubeCar-v17-BraveAdblock-POC
+          path: candidate
+      - name: Create and boot AOSP ATD emulator
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          SDK="$ANDROID_HOME"
+          ADB="$SDK/platform-tools/adb"
+          AVD_MANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
+          AVD_NAME="youtubecar-brave-candidate"
+          echo "no" | "$AVD_MANAGER" create avd --force -n "$AVD_NAME" \
+            --package "system-images;android-34;aosp_atd;x86_64" --device "pixel_2"
+          AVD_CONFIG="$HOME/.android/avd/$AVD_NAME.avd/config.ini"
+          {
+            echo "hw.cpu.ncore=4"
+            echo "hw.ramSize=4096"
+            echo "vm.heapSize=512"
+            echo "hw.lcd.width=720"
+            echo "hw.lcd.height=1280"
+            echo "hw.lcd.density=320"
+          } >> "$AVD_CONFIG"
+          "$ADB" kill-server || true
+          "$ADB" start-server
+          nohup "$SDK/emulator/emulator" -avd "$AVD_NAME" -port 5554 -no-window \
+            -no-snapshot -noaudio -no-boot-anim -no-metrics \
+            > "$RUNNER_TEMP/candidate-emulator.log" 2>&1 &
+          EMU_PID=$!
+          echo "$EMU_PID" > "$RUNNER_TEMP/candidate-emulator.pid"
+          ONLINE=false
+          for n in $(seq 1 60); do
+            if "$ADB" devices | grep -Eq '^emulator-5554[[:space:]]+device$'; then
+              ONLINE=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ONLINE" != true ]; then
+            "$ADB" devices -l || true
+            cat "$RUNNER_TEMP/candidate-emulator.log" || true
+            exit 1
+          fi
+          BOOTED=false
+          for n in $(seq 1 120); do
+            BOOT=$("$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            if [ "$BOOT" = "1" ]; then
+              BOOTED=true
+              break
+            fi
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 5
+          done
+          if [ "$BOOTED" != true ]; then
+            "$ADB" -s emulator-5554 shell getprop 2>/dev/null | grep -E 'boot|zygote|sys\.' || true
+            tail -n 100 "$RUNNER_TEMP/candidate-emulator.log" || true
+            exit 1
+          fi
+      - name: Install and launch YouTubeCar candidate
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APK="candidate/YoutubeCar-v17-BraveAdblock-POC.apk"
+          test -s "$APK"
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          "$ADB" -s emulator-5554 logcat -c
+          "$ADB" -s emulator-5554 install -r "$APK"
+          "$ADB" -s emulator-5554 shell am start -n com.ltdat.ytcar/com.otonoj1301.ytcar.MainActivity
+          APP_STARTED=false
+          ENGINE_READY=false
+          for n in $(seq 1 90); do
+            if "$ADB" -s emulator-5554 shell pidof com.ltdat.ytcar >/dev/null 2>&1; then
+              APP_STARTED=true
+            fi
+            LOGS="$("$ADB" -s emulator-5554 logcat -d -s YTCarBraveAdblock:I YTCarBraveAdblock:W YTCarBraveAdblock:E 2>/dev/null || true)"
+            if echo "$LOGS" | grep -q "Brave adblock-rust engine ready"; then
+              ENGINE_READY=true
+              break
+            fi
+            if echo "$LOGS" | grep -q "Brave engine initialization failed"; then
+              echo "$LOGS"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "APP_STARTED=$APP_STARTED"
+          echo "ENGINE_READY=$ENGINE_READY"
+          "$ADB" -s emulator-5554 logcat -d -t 3000 > "$RUNNER_TEMP/youtubecar-candidate-logcat.txt"
+          if [ "$APP_STARTED" != true ]; then
+            echo "::error::YouTubeCar process did not stay alive after launch."
+            cat "$RUNNER_TEMP/youtubecar-candidate-logcat.txt"
+            exit 1
+          fi
+          if [ "$ENGINE_READY" != true ]; then
+            echo "::error::APK launched but Brave engine did not report ready."
+            cat "$RUNNER_TEMP/youtubecar-candidate-logcat.txt"
+            exit 1
+          fi
+          echo "Integrated APK launched and Brave filter engine initialized."
+      - name: Upload integrated APK runtime logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtubecar-brave-integration-runtime-logs
+          path: |
+            ${ runner.temp }}/candidate-emulator.log
+            ${ runner.temp }}/youtubecar-candidate-logcat.txt
+          if-no-files-found: warn
+          retention-days: 14

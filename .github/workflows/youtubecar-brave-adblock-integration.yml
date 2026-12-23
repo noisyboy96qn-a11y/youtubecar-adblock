@@ -66,6 +66,8 @@ jobs:
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: aarch64-linux-android28-clang
           CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER: armv7a-linux-androideabi28-clang
           CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER: x86_64-linux-android28-clang
+          # Keep ELF PT_LOAD segments compatible with 16 KiB Android devices.
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
           set -euo pipefail
           TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"

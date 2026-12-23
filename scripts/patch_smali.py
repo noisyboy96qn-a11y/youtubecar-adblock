@@ -65,17 +65,17 @@ if len(matches) != 1:
 browser.write_text(method_pattern.sub(new_method, browser_text, count=1), encoding="utf-8")
 
 main_text = main.read_text(encoding="utf-8")
-needle = "    :cond_0\n    sget p1, Lcom/otonoj1301/ytcar/R$layout;->phone_home:I"
-replacement = (
-    "    :cond_0\n"
-    "    # Initialize filter parsing off the UI thread.\n"
-    "    invoke-static {p0}, Lcom/otonoj1301/ytcar/mod/BraveAdblockManager;->initializeAsync(Landroid/content/Context;)V\n"
-    "    sget p1, Lcom/otonoj1301/ytcar/R$layout;->phone_home:I"
+needle = "    invoke-super {p0, p1}, Landroidx/appcompat/app/AppCompatActivity;->onCreate(Landroid/os/Bundle;)V\n"
+injection = (
+    needle
+    + "    # Initialize filter parsing off the UI thread, before first-run redirects.\n"
+    + "    invoke-static {p0}, Lcom/otonoj1301/ytcar/mod/BraveAdblockManager;->initializeAsync(Landroid/content/Context;)V\n"
 )
-if needle in main_text:
-    main_text = main_text.replace(needle, replacement, 1)
-elif "BraveAdblockManager;->initializeAsync" not in main_text:
+if "BraveAdblockManager;->initializeAsync" in main_text:
+    raise SystemExit("MainActivity already appears patched; refusing to patch twice")
+if needle not in main_text:
     raise SystemExit("MainActivity onCreate insertion anchor not found")
+main_text = main_text.replace(needle, injection, 1)
 main.write_text(main_text, encoding="utf-8")
 
 patched_browser = browser.read_text(encoding="utf-8")

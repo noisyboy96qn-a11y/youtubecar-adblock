@@ -1,0 +1,121 @@
+name: Decode APK for integration audit
+
+on:
+  push:
+    branches:
+      - analysis/apk-decode-20261223
+
+permissions:
+  contents: write
+
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout analysis branch
+        uses: actions/checkout@v4
+        with:
+          ref: analysis/apk-decode-20261223
+          fetch-depth: 1
+
+      - name: Install APK analysis tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apktool unzip python3
+          apktool --version
+
+      - name: Verify and decode original APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="YoutubeCar-v17-Personal-PhoneMedia-Unlocked.apk"
+          test -s "$APK"
+          mkdir -p decoded analysis-output
+          sha256sum "$APK" | tee analysis-output/apk-sha256.txt
+          stat -c 'APK size: %s bytes' "$APK" | tee analysis-output/apk-size.txt
+          apktool d -f "$APK" -o decoded
+
+      - name: Generate structural report
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp decoded/AndroidManifest.xml analysis-output/AndroidManifest.xml
+          cp decoded/apktool.yml analysis-output/apktool.yml
+          python3 - <<'PY'
+          import os, re, zipfile, xml.etree.ElementTree as ET
+          apk = "YoutubeCar-v17-Personal-PhoneMedia-Unlocked.apk"
+          root = ET.parse("decoded/AndroidManifest.xml").getroot()
+          A = "{http://schemas.android.com/apk/res/android}"
+          def attr(el, name):
+              return el.attrib.get(A + name, "")
+          report = []
+          report.append("# APK structural analysis")
+          report.append("")
+          report.append(f"- Package: `{root.attrib.get('package','')}`")
+          report.append(f"- Version code: `{attr(root,'versionCode')}`")
+          report.append(f"- Version name: `{attr(root,'versionName')}`")
+          uses = root.find("uses-sdk")
+          report.append(f"- minSdkVersion: `{attr(uses,'minSdkVersion') if uses is not None else 'unspecified'}`")
+          report.append(f"- targetSdkVersion: `{attr(uses,'targetSdkVersion') if uses is not None else 'unspecified'}`")
+          report.append("")
+          report.append("## Requested permissions")
+          for p in root.findall("uses-permission"):
+              report.append(f"- `{attr(p,'name')}`")
+          report.append("")
+          app = root.find("application")
+          if app is not None:
+              report.append("## Application")
+              for k in ("name","label","theme","usesCleartextTraffic","networkSecurityConfig","debuggable","allowBackup","supportsRtl"):
+                  v=attr(app,k)
+                  if v: report.append(f"- {k}: `{v}`")
+              report.append("")
+              for tag in ("activity","activity-alias","service","receiver","provider"):
+                  els=app.findall(tag)
+                  report.append(f"## {tag.title()} declarations ({len(els)})")
+                  for el in els:
+                      name=attr(el,"name")
+                      exported=attr(el,"exported")
+                      enabled=attr(el,"enabled")
+                      report.append(f"- `{name}` exported=`{exported or 'default'}` enabled=`{enabled or 'default'}`")
+                      for filt in el.findall("intent-filter"):
+                          acts=[attr(x,"name") for x in filt.findall("action")]
+                          cats=[attr(x,"name") for x in filt.findall("category")]
+                          if acts or cats:
+                              report.append("  - actions: " + ", ".join(acts) + "; categories: " + ", ".join(cats))
+                  report.append("")
+          with zipfile.ZipFile(apk) as z:
+              names=z.namelist()
+          dex=[n for n in names if re.fullmatch(r"classes(\\d+)?\\.dex",n)]
+          libs=[n for n in names if n.startswith("lib/") and n.endswith(".so")]
+          report.append("## APK payload")
+          report.append(f"- DEX files ({len(dex)}): " + ", ".join(dex))
+          report.append(f"- Native libraries ({len(libs)}): " + (", ".join(libs) if libs else "none"))
+          report.append("")
+          report.append("## Decoded directory counts")
+          for d in ("decoded/smali","decoded/smali_classes2","decoded/smali_classes3","decoded/res","decoded/assets","decoded/lib"):
+              if os.path.isdir(d):
+                  count=sum(len(fs) for _,_,fs in os.walk(d))
+                  report.append(f"- {d}: {count} files")
+          open("analysis-output/analysis-report.md","w").write("\n".join(report)+"\n")
+          PY
+          find decoded -maxdepth 2 -type d | sort > analysis-output/decoded-directory-tree.txt
+          unzip -Z1 YoutubeCar-v17-Personal-PhoneMedia-Unlocked.apk | grep -E '^(classes([0-9]+)?\\.dex|lib/|assets/|res/)' > analysis-output/apk-payload-index.txt || true
+          grep -RInE --include='*.smali' 'Landroid/webkit/(WebView|WebViewClient|WebChromeClient);|shouldInterceptRequest|addJavascriptInterface|loadUrl|onPageStarted|DownloadListener|MediaSession|MediaPlayer|ExoPlayer' decoded/smali* > analysis-output/smali-webview-media-hooks.txt || true
+          grep -RInEi --include='*.smali' 'skip.?ads?|ad.?block|adblock|advert|sponsor|youtube|media.?playback|background.?play' decoded/smali* > analysis-output/smali-ad-media-keywords.txt || true
+          find decoded/assets decoded/res -type f 2>/dev/null | sort > analysis-output/assets-resources-index.txt || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add analysis-output
+          git commit -m "Add APK decode analysis report" || true
+          git push origin HEAD:analysis/apk-decode-20261223
+
+      - name: Upload complete decoded APK tree
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtubecar-apk-decoded
+          path: |
+            decoded/
+            analysis-output/
+          if-no-files-found: error
+          retention-days: 7

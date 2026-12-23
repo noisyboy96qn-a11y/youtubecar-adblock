@@ -109,7 +109,7 @@ pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeCr
             return 0;
         };
         let engine = create_engine(rule_text);
-        insert_engine(engine).unwrap_or(0) as jlong
+        insert_engine(engine).unwrap_or(0)
     }))
     .unwrap_or(0)
 }
@@ -139,7 +139,7 @@ pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeSh
             return -1;
         };
 
-        match should_block(handle as i64, &url, &source_url, &request_type, &method) {
+        match should_block(handle, &url, &source_url, &request_type, &method) {
             Ok(true) => 1,
             Ok(false) => 0,
             Err(()) => -1,
@@ -155,7 +155,7 @@ pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeDe
     _class: JClass,
     handle: jlong,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| remove_engine(handle as i64)));
+    let _ = catch_unwind(AssertUnwindSafe(|| remove_engine(handle)));
 }
 
 #[cfg(test)]

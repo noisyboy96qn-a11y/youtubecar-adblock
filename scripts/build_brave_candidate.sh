@@ -48,7 +48,10 @@ stat -c 'Baseline APK bytes: %s' "$BASELINE_APK"
 echo "== Decode baseline APK =="
 "$APKTOOL" d -f "$BASELINE_APK" -o "$WORK/decoded"
 
-echo "== Patch only network interception path =="
+echo "== Repair YouTube Skip Ads fallback =="
+python3 "$ROOT/scripts/patch_skip_ads.py" "$WORK/decoded/assets/player-bridge.js"
+
+echo "== Patch Brave-first network interception path =="
 python3 "$ROOT/scripts/patch_smali.py" "$WORK/decoded"
 
 echo "== Add JNI libraries =="

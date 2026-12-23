@@ -96,9 +96,13 @@ test "$CLASS_COUNT" -ge 3
   $(find "$WORK/java-classes" -type f -name '*.class' | sort)
 test -s "$WORK/dex/classes.dex"
 
-echo "== Rebuild APK with Apktool =="
+echo "== Rebuild APK with Apktool using AAPT2 =="
 UNSIGNED="$WORK/out/YoutubeCar-v17-BraveAdblock-unsigned.apk"
-"$APKTOOL" b "$WORK/decoded" -o "$UNSIGNED"
+# The baseline APK was built with AAPT2. Put the Android SDK AAPT2 binary
+# first in PATH and explicitly force Apktool's AAPT2 build path.
+export PATH="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION:$PATH"
+command -v aapt2
+"$APKTOOL" b --use-aapt2 "$WORK/decoded" -o "$UNSIGNED"
 test -s "$UNSIGNED"
 
 echo "== Add DEX 4 and align =="

@@ -127,17 +127,126 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Run JNI smoke tests on Android Emulator
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: Start Android Emulator and wait for ADB
+        shell: bash
+        env:
+          ANDROID_SERIAL: emulator-5554
+        run: |
+          set -Eeuo pipefail
+          SDK="$ANDROID_HOME"
+          AVD_NAME="brave-jni-smoke"
+          EMULATOR_LOG="$RUNNER_TEMP/emulator-startup.log"
+          ADB_LOG="$RUNNER_TEMP/adb-devices.log"
+
+          echo "== Toolchain =="
+          "$SDK/emulator/emulator" -version | head -n 3
+          "$SDK/platform-tools/adb" version
+          "$SDK/cmdline-tools/latest/bin/avdmanager" list avd || avdmanager list avd
+
+          echo "== Recreate AVD =="
+          echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
+            --force -n "$AVD_NAME" \
+            --package "system-images;android-35;google_apis;x86_64" \
+            --device "pixel_2"
+
+          "$SDK/platform-tools/adb" kill-server || true
+          "$SDK/platform-tools/adb" start-server
+          "$SDK/emulator/emulator" -list-avds
+
+          echo "== Launch emulator =="
+          nohup "$SDK/emulator/emulator" \
+            -avd "$AVD_NAME" \
+            -port 5554 \
+            -no-window \
+            -gpu swiftshader_indirect \
+            -no-snapshot \
+            -noaudio \
+            -no-boot-anim \
+            -no-metrics \
+            >"$EMULATOR_LOG" 2>&1 &
+          EMULATOR_PID=$!
+          echo "$EMULATOR_PID" > "$RUNNER_TEMP/emulator.pid"
+
+          echo "== Wait for ADB transport and boot =="
+          ADB="$SDK/platform-tools/adb"
+          ONLINE=false
+          for attempt in $(seq 1 180); do
+            set +e
+            DEVICES="$("$ADB" devices 2>&1)"
+            ADB_RC=$?
+            BOOT=""
+            if echo "$DEVICES" | grep -q "emulator-5554[[:space:]]*device$"; then
+              BOOT="$("$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+              if [ "$BOOT" = "1" ]; then
+                ONLINE=true
+                set -e
+                echo "Emulator online and boot completed after $attempt checks."
+                break
+              fi
+            fi
+            set -e
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "Emulator process exited."
+              break
+            fi
+            if [ $((attempt % 15)) -eq 0 ]; then
+              echo "--- attempt $attempt / 180 ---"
+              echo "$DEVICES"
+              tail -n 60 "$EMULATOR_LOG" || true
+              "$ADB" server-status 2>&1 || true
+            fi
+            sleep 2
+          done
+
+          if [ "$ONLINE" != "true" ]; then
+            echo "::error::Emulator did not reach ADB device + sys.boot_completed=1."
+            echo "== adb devices =="
+            "$ADB" devices -l || true
+            echo "== emulator process =="
+            ps aux | grep -E '[e]mulator|[q]emu' || true
+            echo "== adb server =="
+            "$ADB" server-status || true
+            echo "== emulator startup log =="
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          "$ADB" -s emulator-5554 shell settings put global window_animation_scale 0
+          "$ADB" -s emulator-5554 shell settings put global transition_animation_scale 0
+          "$ADB" -s emulator-5554 shell settings put global animator_duration_scale 0
+
+      - name: Run JNI instrumentation tests
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gradle -p native/brave-adblock-jni-android-test connectedDebugAndroidTest --no-daemon
+
+      - name: Collect emulator diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          SDK="$ANDROID_HOME"
+          "$SDK/platform-tools/adb" devices -l
+          "$SDK/platform-tools/adb" -s emulator-5554 logcat -d -t 3000 \
+            > "$RUNNER_TEMP/emulator-logcat.txt" 2>&1
+          if [ -f "$RUNNER_TEMP/emulator-startup.log" ]; then
+            cp "$RUNNER_TEMP/emulator-startup.log" "$RUNNER_TEMP/emulator-startup-captured.txt"
+          fi
+          if [ -f "$RUNNER_TEMP/emulator.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null || true
+          fi
+
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          emulator-boot-timeout: 600
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          disable-animations: true
-          script: gradle -p native/brave-adblock-jni-android-test connectedDebugAndroidTest --no-daemon
+          name: brave-adblock-jni-emulator-diagnostics
+          path: |
+            ${{ runner.temp }}/emulator-startup-captured.txt
+            ${{ runner.temp }}/emulator-logcat.txt
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload instrumentation test reports
         if: always()
         uses: actions/upload-artifact@v4

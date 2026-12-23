@@ -105,15 +105,48 @@ command -v aapt2
 "$APKTOOL" b --use-aapt2 "$WORK/decoded" -o "$UNSIGNED"
 test -s "$UNSIGNED"
 
-echo "== Add DEX 4 and align =="
+echo "== Store native libraries uncompressed for extractNativeLibs=false =="
+# Baseline Manifest has android:extractNativeLibs="false". Package Manager
+# rejects APKs whose lib/*/*.so entries are DEFLATED instead of STORED.
+for abi in arm64-v8a armeabi-v7a x86_64; do
+  rel="lib/$abi/libbrave_adblock_jni.so"
+  zip -q -d "$UNSIGNED" "$rel"
+  (cd "$WORK/decoded" && zip -0 -q "$UNSIGNED" "$rel")
+done
+
+echo "== Add DEX 4 and align native libraries to 16 KiB pages =="
 # Apktool assembles the three baseline Smali roots. This DEX contains only the
 # two newly compiled Java integration classes and is appended after rebuilding.
 cp "$UNSIGNED" "$WORK/out/YoutubeCar-v17-BraveAdblock-prealign.apk"
 cp "$WORK/dex/classes.dex" "$WORK/out/classes4.dex"
-(cd "$WORK/out" && zip -q -u YoutubeCar-v17-BraveAdblock-prealign.apk classes4.dex)
-"$ZIPALIGN" -p -f 4 \
+(cd "$WORK/out" && zip -0 -q YoutubeCar-v17-BraveAdblock-prealign.apk classes4.dex)
+"$ZIPALIGN" -P 16 -f 4 \
   "$WORK/out/YoutubeCar-v17-BraveAdblock-prealign.apk" \
   "$WORK/out/YoutubeCar-v17-BraveAdblock-aligned.apk"
+
+# Fail the build before signing unless every bundled native library is stored
+# and its data offset is aligned to the 16 KiB page boundary.
+python3 - "$WORK/out/YoutubeCar-v17-BraveAdblock-aligned.apk" <<'PY'
+import sys, zipfile
+apk = sys.argv[1]
+with zipfile.ZipFile(apk) as z:
+    for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+        name = f"lib/{abi}/libbrave_adblock_jni.so"
+        info = z.getinfo(name)
+        if info.compress_type != zipfile.ZIP_STORED:
+            raise SystemExit(f"{name} is compressed; extractNativeLibs=false requires STORED")
+        with open(apk, "rb") as f:
+            f.seek(info.header_offset)
+            header = f.read(30)
+            if header[:4] != b"PK\\x03\\x04":
+                raise SystemExit(f"Invalid local ZIP header for {name}")
+            name_len = int.from_bytes(header[26:28], "little")
+            extra_len = int.from_bytes(header[28:30], "little")
+            data_offset = info.header_offset + 30 + name_len + extra_len
+        if data_offset % 16384 != 0:
+            raise SystemExit(f"{name} data offset {data_offset} is not 16 KiB aligned")
+        print(f"{name}: STORED, offset={data_offset}, aligned=16KiB")
+PY
 
 echo "== Sign test candidate =="
 KEYSTORE="$WORK/out/youtubecar-brave-poc-test.jks"
@@ -137,7 +170,17 @@ FINAL="$WORK/out/YoutubeCar-v17-BraveAdblock-POC.apk"
 "$APKSIGNER" verify --verbose "$FINAL"
 "$AAPT" dump badging "$FINAL" > "$WORK/out/apk-badging.txt"
 head -n 8 "$WORK/out/apk-badging.txt"
-"$ZIPALIGN" -c -p 4 "$FINAL"
+"$ZIPALIGN" -c -P 16 -v 4 "$FINAL"
+python3 - "$FINAL" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+        name = f"lib/{abi}/libbrave_adblock_jni.so"
+        info = z.getinfo(name)
+        assert info.compress_type == zipfile.ZIP_STORED, f"{name} compressed"
+        assert info.file_size == info.compress_size, f"{name} size mismatch"
+print("All native libraries are stored uncompressed.")
+PY
 unzip -t "$FINAL" | tail -n 2
 unzip -Z1 "$FINAL" > "$WORK/out/apk-file-index.txt"
 for entry in \

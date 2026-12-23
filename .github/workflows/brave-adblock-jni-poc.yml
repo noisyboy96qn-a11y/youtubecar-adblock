@@ -94,7 +94,9 @@ jobs:
   android-emulator-smoke:
     name: Android Emulator JNI smoke test
     needs: android-build
-    runs-on: ubuntu-latest
+    # Use an Intel macOS VM so Android Emulator can use Hypervisor.Framework.
+    # GitHub-hosted Ubuntu runners may lack KVM and fall back to slow TCG.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -127,17 +129,13 @@ jobs:
           gradle-version: "8.9"
       - name: Run JNI smoke tests on Android Emulator
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          # GitHub-hosted Linux runners may not expose /dev/kvm.
-          # The runner action adds -accel off in that case; Android Emulator
-          # requires this opt-in to use software CPU emulation (TCG).
-          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: gradle -p native/brave-adblock-jni-android-test connectedDebugAndroidTest --no-daemon
       - name: Upload instrumentation test reports

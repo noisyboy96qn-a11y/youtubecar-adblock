@@ -104,10 +104,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Android SDK and emulator image
+      - name: Set up Android SDK and lightweight ATD image
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
+          # The test only exercises JNI loading and native filter decisions.
+          # It does not require Play Services or Google APIs.
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-34;aosp_atd;x86_64"
       - name: Download arm64 native library
         uses: actions/download-artifact@v4
         with:
@@ -127,85 +129,121 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Start Android Emulator and wait for ADB
+      - name: Start Android Emulator and wait for Android boot
         shell: bash
         env:
           ANDROID_SERIAL: emulator-5554
         run: |
           set -Eeuo pipefail
           SDK="$ANDROID_HOME"
-          AVD_NAME="brave-jni-smoke"
+          AVD_NAME="brave-jni-atd"
           EMULATOR_LOG="$RUNNER_TEMP/emulator-startup.log"
-          ADB_LOG="$RUNNER_TEMP/adb-devices.log"
+          ADB="$SDK/platform-tools/adb"
+          AVD_MANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
 
           echo "== Toolchain =="
-          "$SDK/emulator/emulator" -version | head -n 3
-          "$SDK/platform-tools/adb" version
-          "$SDK/cmdline-tools/latest/bin/avdmanager" list avd || avdmanager list avd
+          "$SDK/emulator/emulator" -version | head -n 2
+          "$ADB" version
 
-          echo "== Recreate AVD =="
-          echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
+          echo "== Create lightweight AOSP ATD AVD (API 34) =="
+          echo "no" | "$AVD_MANAGER" create avd \
             --force -n "$AVD_NAME" \
-            --package "system-images;android-35;google_apis;x86_64" \
+            --package "system-images;android-34;aosp_atd;x86_64" \
             --device "pixel_2"
 
-          "$SDK/platform-tools/adb" kill-server || true
-          "$SDK/platform-tools/adb" start-server
+          # Give the test VM several cores and moderate RAM. The preceding
+          # Google APIs image needed repeated first-boot dex2oat work and the
+          # runner auto-reduced the guest to one vCPU.
+          AVD_CONFIG="$HOME/.android/avd/$AVD_NAME.avd/config.ini"
+          {
+            echo "hw.cpu.ncore=4"
+            echo "hw.ramSize=4096"
+            echo "vm.heapSize=512"
+            echo "hw.lcd.width=720"
+            echo "hw.lcd.height=1280"
+            echo "hw.lcd.density=320"
+          } >> "$AVD_CONFIG"
+
+          echo "== Reset ADB and launch =="
+          "$ADB" kill-server || true
+          "$ADB" start-server
           "$SDK/emulator/emulator" -list-avds
 
-          echo "== Launch emulator =="
           nohup "$SDK/emulator/emulator" \
             -avd "$AVD_NAME" \
             -port 5554 \
             -no-window \
-            -gpu swiftshader_indirect \
             -no-snapshot \
             -noaudio \
             -no-boot-anim \
             -no-metrics \
-            >"$EMULATOR_LOG" 2>&1 &
+            -cores 4 \
+            > "$EMULATOR_LOG" 2>&1 &
           EMULATOR_PID=$!
           echo "$EMULATOR_PID" > "$RUNNER_TEMP/emulator.pid"
 
-          echo "== Wait for ADB transport and boot =="
-          ADB="$SDK/platform-tools/adb"
-          ONLINE=false
-          for attempt in $(seq 1 180); do
-            set +e
-            DEVICES="$("$ADB" devices 2>&1)"
-            ADB_RC=$?
-            BOOT=""
-            if echo "$DEVICES" | grep -q "emulator-5554[[:space:]]*device$"; then
-              BOOT="$("$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
-              if [ "$BOOT" = "1" ]; then
-                ONLINE=true
-                set -e
-                echo "Emulator online and boot completed after $attempt checks."
-                break
-              fi
-            fi
-            set -e
-            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
-              echo "Emulator process exited."
+          echo "== Wait for ADB transport (max 120 seconds) =="
+          ADB_ONLINE=false
+          for attempt in $(seq 1 60); do
+            DEVICES="$("$ADB" devices 2>&1 || true)"
+            if echo "$DEVICES" | grep -Eq '^emulator-5554[[:space:]]+device$'; then
+              ADB_ONLINE=true
+              echo "ADB transport is online after $((attempt * 2)) seconds."
               break
             fi
-            if [ $((attempt % 15)) -eq 0 ]; then
-              echo "--- attempt $attempt / 180 ---"
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "Emulator launcher exited before ADB became online."
+              break
+            fi
+            if [ $((attempt % 10)) -eq 0 ]; then
               echo "$DEVICES"
-              tail -n 60 "$EMULATOR_LOG" || true
-              "$ADB" server-status 2>&1 || true
+              tail -n 30 "$EMULATOR_LOG" || true
             fi
             sleep 2
           done
 
-          if [ "$ONLINE" != "true" ]; then
-            echo "::error::Emulator did not reach ADB device + sys.boot_completed=1."
+          if [ "$ADB_ONLINE" != "true" ]; then
+            echo "::error::ADB transport did not become online."
+            "$ADB" devices -l || true
+            ps aux | grep -E '[e]mulator|[q]emu' || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          echo "== Wait for Android sys.boot_completed (max 600 seconds) =="
+          BOOTED=false
+          for attempt in $(seq 1 120); do
+            BOOT="$("$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [ "$BOOT" = "1" ]; then
+              BOOTED=true
+              echo "Android boot completed after $((attempt * 5)) seconds."
+              break
+            fi
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "Emulator process exited during Android boot."
+              break
+            fi
+            if [ $((attempt % 6)) -eq 0 ]; then
+              echo "--- boot check $attempt / 120 ---"
+              echo "sys.boot_completed=$BOOT"
+              "$ADB" -s emulator-5554 shell getprop init.svc.bootanim 2>/dev/null || true
+              "$ADB" -s emulator-5554 shell getprop dev.bootcomplete 2>/dev/null || true
+              "$ADB" -s emulator-5554 shell dumpsys bootstat 2>/dev/null | tail -n 20 || true
+              tail -n 25 "$EMULATOR_LOG" || true
+            fi
+            sleep 5
+          done
+
+          if [ "$BOOTED" != "true" ]; then
+            echo "::error::ADB is online but Android did not finish booting within 600 seconds."
             echo "== adb devices =="
             "$ADB" devices -l || true
+            echo "== boot properties =="
+            "$ADB" -s emulator-5554 shell getprop 2>/dev/null | grep -E 'boot|zygote|sys\.' || true
+            echo "== bootstat =="
+            "$ADB" -s emulator-5554 shell dumpsys bootstat 2>/dev/null || true
             echo "== emulator process =="
             ps aux | grep -E '[e]mulator|[q]emu' || true
-            echo "== adb server =="
-            "$ADB" server-status || true
             echo "== emulator startup log =="
             cat "$EMULATOR_LOG" || true
             exit 1

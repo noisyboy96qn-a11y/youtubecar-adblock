@@ -6,6 +6,7 @@ on:
       - poc/brave-rust-jni
     paths:
       - "native/brave-adblock-jni/**"
+      - "native/brave-adblock-jni-android-test/**"
       - ".github/workflows/brave-adblock-jni-poc.yml"
   workflow_dispatch:
 
@@ -88,4 +89,56 @@ jobs:
           name: brave-adblock-jni-${{ matrix.abi }}
           path: native/brave-adblock-jni/dist/${{ matrix.abi }}/libbrave_adblock_jni.so
           if-no-files-found: error
+          retention-days: 7
+
+  android-emulator-smoke:
+    name: Android Emulator JNI smoke test
+    needs: android-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK and emulator image
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
+      - name: Download arm64 native library
+        uses: actions/download-artifact@v4
+        with:
+          name: brave-adblock-jni-arm64-v8a
+          path: native/brave-adblock-jni-android-test/app/src/main/jniLibs/arm64-v8a
+      - name: Download armeabi-v7a native library
+        uses: actions/download-artifact@v4
+        with:
+          name: brave-adblock-jni-armeabi-v7a
+          path: native/brave-adblock-jni-android-test/app/src/main/jniLibs/armeabi-v7a
+      - name: Download x86_64 native library
+        uses: actions/download-artifact@v4
+        with:
+          name: brave-adblock-jni-x86_64
+          path: native/brave-adblock-jni-android-test/app/src/main/jniLibs/x86_64
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Run JNI smoke tests on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: gradle -p native/brave-adblock-jni-android-test connectedDebugAndroidTest --no-daemon
+      - name: Upload instrumentation test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: brave-adblock-jni-emulator-test-reports
+          path: native/brave-adblock-jni-android-test/app/build/reports/androidTests/connected/
+          if-no-files-found: warn
           retention-days: 7

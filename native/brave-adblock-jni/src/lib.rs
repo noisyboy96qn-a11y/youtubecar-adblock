@@ -278,7 +278,8 @@ mod tests {
             "https://publisher.example/",
             "script",
             "GET",
-        ).expect("request should parse");
+        )
+        .expect("request should parse");
         let result = engine.check_network_request(&request);
         assert!(!result.should_block());
         assert!(result.exception.is_some());

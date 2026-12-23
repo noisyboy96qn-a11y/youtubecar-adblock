@@ -35,7 +35,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
   android-native-build:
-    name: Android JNI library (${ matrix.abi })
+    name: Android JNI library (${{ matrix.abi }})
     needs: host-tests
     runs-on: ubuntu-latest
     strategy:
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${ matrix.target }
+          targets: ${{ matrix.target }}
       - uses: android-actions/setup-android@v4
         with:
           packages: ""
@@ -71,19 +71,19 @@ jobs:
           set -euo pipefail
           TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export PATH="$TOOLCHAIN:$PATH"
-          if [ "${ matrix.abi }" = "arm64-v8a" ]; then export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${ matrix.linker }"; fi
-          if [ "${ matrix.abi }" = "armeabi-v7a" ]; then export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="${ matrix.linker }"; fi
-          if [ "${ matrix.abi }" = "x86_64" ]; then export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="${ matrix.linker }"; fi
-          cargo build --release --target "${ matrix.target }"
-          mkdir -p "dist/${ matrix.abi }"
-          cp "target/${ matrix.target }/release/libbrave_adblock_jni.so" "dist/${ matrix.abi }/"
-          llvm-nm -D "dist/${ matrix.abi }/libbrave_adblock_jni.so" | grep -E "Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_native(Create|CreateBytes|ShouldBlock|Destroy)"
-          llvm-readelf -l "dist/${ matrix.abi }/libbrave_adblock_jni.so" > "dist/${ matrix.abi }/elf-program-headers.txt"
+          if [ "${{ matrix.abi }}" = "arm64-v8a" ]; then export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${{ matrix.linker }}"; fi
+          if [ "${{ matrix.abi }}" = "armeabi-v7a" ]; then export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="${{ matrix.linker }}"; fi
+          if [ "${{ matrix.abi }}" = "x86_64" ]; then export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="${{ matrix.linker }}"; fi
+          cargo build --release --target "${{ matrix.target }}"
+          mkdir -p "dist/${{ matrix.abi }}"
+          cp "target/${{ matrix.target }}/release/libbrave_adblock_jni.so" "dist/${{ matrix.abi }}/"
+          llvm-nm -D "dist/${{ matrix.abi }}/libbrave_adblock_jni.so" | grep -E "Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_native(Create|CreateBytes|ShouldBlock|Destroy)"
+          llvm-readelf -l "dist/${{ matrix.abi }}/libbrave_adblock_jni.so" > "dist/${{ matrix.abi }}/elf-program-headers.txt"
       - name: Upload ABI library
         uses: actions/upload-artifact@v4
         with:
-          name: phase2-brave-jni-${ matrix.abi }
-          path: native/brave-adblock-jni/dist/${ matrix.abi }/
+          name: phase2-brave-jni-${{ matrix.abi }}
+          path: native/brave-adblock-jni/dist/${{ matrix.abi }}/
           if-no-files-found: error
           retention-days: 7
 
@@ -107,9 +107,9 @@ jobs:
         with:
           name: YoutubeCar-v17-BraveAdblock-POC
           path: build/phase1
-          repository: ${ github.repository }
+          repository: ${{ github.repository }}
           run-id: 51319061343
-          github-token: ${ github.token }
+          github-token: ${{ github.token }}
       - name: Verify Phase 1 artifact identity
         shell: bash
         run: |
@@ -133,8 +133,8 @@ jobs:
           done
       - name: Build, align, sign and verify Phase 2 APK
         env:
-          WORK_DIR: ${ github.workspace }/build/phase2
-          BASELINE_APK: ${ github.workspace }/build/phase1/YoutubeCar-v17-BraveAdblock-POC.apk
+          WORK_DIR: ${{ github.workspace }}/build/phase2
+          BASELINE_APK: ${{ github.workspace }}/build/phase1/YoutubeCar-v17-BraveAdblock-POC.apk
         run: bash scripts/build_phase2_candidate.sh
       - name: Upload Phase 2 APK candidate
         uses: actions/upload-artifact@v4

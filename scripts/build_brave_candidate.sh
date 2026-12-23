@@ -125,7 +125,9 @@ keytool -genkeypair -noprompt \
 echo "== Validate package, signature, DEX and ABI payload =="
 FINAL="$WORK/out/YoutubeCar-v17-BraveAdblock-POC.apk"
 "$APKSIGNER" verify --verbose "$FINAL"
-"$AAPT" dump badging "$FINAL" | head -n 8 | tee "$WORK/out/apk-badging.txt"
+"$AAPT" dump badging "$FINAL" > "$WORK/out/apk-badging.txt"
+head -n 8 "$WORK/out/apk-badging.txt"
+"$ZIPALIGN" -c -p 4 "$FINAL"
 unzip -t "$FINAL" | tail -n 2
 unzip -Z1 "$FINAL" > "$WORK/out/apk-file-index.txt"
 for entry in \

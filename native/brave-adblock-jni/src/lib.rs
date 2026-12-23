@@ -32,7 +32,10 @@ fn registry() -> &'static RwLock<HashMap<i64, SharedEngine>> {
     ENGINES.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-fn string_from_java(env: &mut JNIEnv<'_>, value: JString<'_>) -> Result<String, jni::errors::Error> {
+fn string_from_java(
+    env: &mut JNIEnv<'_>,
+    value: JString<'_>,
+) -> Result<String, jni::errors::Error> {
     let java_str = env.get_string(&value)?;
     Ok(java_str.into())
 }
@@ -193,7 +196,8 @@ mod tests {
             "https://publisher.example/",
             "script",
             "GET",
-        ).expect("request should parse");
+        )
+        .expect("request should parse");
         assert!(engine.check_network_request(&request).should_block());
     }
 
@@ -205,7 +209,8 @@ mod tests {
             "https://publisher.example/",
             "script",
             "GET",
-        ).expect("request should parse");
+        )
+        .expect("request should parse");
         assert!(!engine.check_network_request(&request).should_block());
     }
 
@@ -216,29 +221,21 @@ mod tests {
             "https://www.publisher.example/watch",
             "script",
             "GET",
-        ).expect("request should parse");
+        )
+        .expect("request should parse");
         assert!(!request.is_third_party);
     }
 
     #[test]
     fn no_source_context_is_not_assumed_first_party() {
-        let request = Request::new(
-            "https://ads.example/banner.js",
-            "",
-            "script",
-            "GET",
-        ).expect("request should parse");
+        let request = Request::new("https://ads.example/banner.js", "", "script", "GET")
+            .expect("request should parse");
         assert!(request.is_third_party);
     }
 
     #[test]
     fn rejects_invalid_url_without_panicking() {
-        assert!(Request::new(
-            "not a URL",
-            "https://publisher.example/",
-            "script",
-            "GET",
-        ).is_err());
+        assert!(Request::new("not a URL", "https://publisher.example/", "script", "GET",).is_err());
     }
 
     #[test]
@@ -254,7 +251,8 @@ mod tests {
                         "https://publisher.example/",
                         "script",
                         "GET",
-                    ).expect("request should parse");
+                    )
+                    .expect("request should parse");
                     assert!(engine.check_network_request(&request).should_block());
                 }
             }));

@@ -138,7 +138,7 @@ with zipfile.ZipFile(apk) as z:
         with open(apk, "rb") as f:
             f.seek(info.header_offset)
             header = f.read(30)
-            if header[:4] != b"PK\\x03\\x04":
+            if header[:4] != bytes.fromhex("504b0304"):
                 raise SystemExit(f"Invalid local ZIP header for {name}")
             name_len = int.from_bytes(header[26:28], "little")
             extra_len = int.from_bytes(header[28:30], "little")

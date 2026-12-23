@@ -130,6 +130,20 @@ public final class BraveAdblockManager {
             if (value.contains("application/json") || value.contains("text/xml")
                     || value.contains("application/xml")) return "xmlhttprequest";
         }
+        String url = request.getUrl() != null ? request.getUrl().getPath() : null;
+        if (url != null) {
+            String path = url.toLowerCase(Locale.ROOT);
+            if (path.endsWith(".js") || path.endsWith(".mjs")) return "script";
+            if (path.endsWith(".css")) return "stylesheet";
+            if (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg")
+                    || path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".svg")
+                    || path.endsWith(".ico") || path.endsWith(".avif")) return "image";
+            if (path.endsWith(".woff") || path.endsWith(".woff2") || path.endsWith(".ttf")
+                    || path.endsWith(".otf")) return "font";
+            if (path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mp3")
+                    || path.endsWith(".m4a") || path.endsWith(".aac") || path.endsWith(".ogg")) return "media";
+            if (path.endsWith(".html") || path.endsWith(".htm")) return "subdocument";
+        }
         return "other";
     }
 
@@ -173,6 +187,7 @@ public final class BraveAdblockManager {
         @Override
         public void run() {
             try {
+                long startedAt = android.os.SystemClock.elapsedRealtime();
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
                 System.loadLibrary("brave_adblock_jni");
                 String rules = readFilterAsset(context);
@@ -182,8 +197,9 @@ public final class BraveAdblockManager {
                 }
                 engineHandle = handle;
                 STATE.set(2);
+                long elapsed = android.os.SystemClock.elapsedRealtime() - startedAt;
                 Log.i(TAG, "Brave adblock-rust engine ready; loaded " + rules.length()
-                        + " characters of filter data");
+                        + " characters of filter data in " + elapsed + " ms");
             } catch (Throwable error) {
                 STATE.set(-1);
                 Log.e(TAG, "Brave engine initialization failed; retaining legacy blocker", error);

@@ -40,7 +40,7 @@ fn registry() -> &'static Mutex<HashMap<i64, SharedEngine>> {
     ENGINES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn string_from_java(env: &mut JNIEnv<'_>, value: JString<'_>) -> Result<String, jni::errors::Error> {
+fn string_from_java(\n    env: &mut JNIEnv<'_>,\n    value: JString<'_>,\n) -> Result<String, jni::errors::Error> {
     let java_str = env.get_string(&value)?;
     Ok(java_str.into())
 }

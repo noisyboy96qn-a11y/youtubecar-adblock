@@ -1,0 +1,89 @@
+name: Brave Adblock Rust JNI POC
+
+on:
+  push:
+    branches:
+      - poc/brave-rust-jni
+    paths:
+      - "native/brave-adblock-jni/**"
+      - ".github/workflows/brave-adblock-jni-poc.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Host tests and Rust checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format check
+        working-directory: native/brave-adblock-jni
+        run: cargo fmt --all -- --check
+      - name: Unit tests
+        working-directory: native/brave-adblock-jni
+        run: cargo test --all-targets --verbose
+      - name: Clippy
+        working-directory: native/brave-adblock-jni
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Upload source lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: brave-adblock-jni-cargo-lock
+          path: native/brave-adblock-jni/Cargo.lock
+          if-no-files-found: warn
+          retention-days: 7
+
+  android-build:
+    name: Android native build (${{ matrix.abi }})
+    needs: host-tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+            linker: aarch64-linux-android28-clang
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+            linker: armv7a-linux-androideabi28-clang
+          - abi: x86_64
+            target: x86_64-linux-android
+            linker: x86_64-linux-android28-clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: android-actions/setup-android@v3
+      - name: Install Android NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Build JNI shared library
+        working-directory: native/brave-adblock-jni
+        env:
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: aarch64-linux-android28-clang
+          CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER: armv7a-linux-androideabi28-clang
+          CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER: x86_64-linux-android28-clang
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$TOOLCHAIN:$PATH"
+          cargo build --release --target "${{ matrix.target }}"
+          mkdir -p "dist/${{ matrix.abi }}"
+          cp "target/${{ matrix.target }}/release/libbrave_adblock_jni.so" "dist/${{ matrix.abi }}/"
+          llvm-nm -D "dist/${{ matrix.abi }}/libbrave_adblock_jni.so" | grep -E "Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_native(Create|ShouldBlock|Destroy)"
+          file "dist/${{ matrix.abi }}/libbrave_adblock_jni.so"
+      - name: Upload ABI library
+        uses: actions/upload-artifact@v4
+        with:
+          name: brave-adblock-jni-${{ matrix.abi }}
+          path: native/brave-adblock-jni/dist/${{ matrix.abi }}/libbrave_adblock_jni.so
+          if-no-files-found: error
+          retention-days: 7

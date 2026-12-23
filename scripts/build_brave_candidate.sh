@@ -36,6 +36,12 @@ rm -rf "$WORK/decoded" "$WORK/java-classes" "$WORK/dex" "$WORK/out"
 mkdir -p "$WORK/decoded" "$WORK/java-classes" "$WORK/dex" "$WORK/out"
 
 echo "== Verify baseline APK =="
+EXPECTED_BASELINE_SHA256="3f2f1e8347b24ea9eb28b0c5897a492f35362221e9ebe10803776653a3a93e88"
+ACTUAL_BASELINE_SHA256="$(sha256sum "$BASELINE_APK" | cut -d' ' -f1)"
+if [ "$ACTUAL_BASELINE_SHA256" != "$EXPECTED_BASELINE_SHA256" ]; then
+  echo "Baseline APK SHA-256 mismatch: $ACTUAL_BASELINE_SHA256" >&2
+  exit 4
+fi
 sha256sum "$BASELINE_APK" | tee "$WORK/out/baseline-sha256.txt"
 stat -c 'Baseline APK bytes: %s' "$BASELINE_APK"
 

@@ -94,9 +94,9 @@ jobs:
   android-emulator-smoke:
     name: Android Emulator JNI smoke test
     needs: android-build
-    # Use an Intel macOS VM so Android Emulator can use Hypervisor.Framework.
-    # GitHub-hosted Ubuntu runners may lack KVM and fall back to slow TCG.
-    runs-on: macos-15-intel
+    # Use the newer Intel macOS image to avoid retrying the congested macOS 15 pool.
+    # Android Emulator uses the macOS hypervisor instead of Linux TCG.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17

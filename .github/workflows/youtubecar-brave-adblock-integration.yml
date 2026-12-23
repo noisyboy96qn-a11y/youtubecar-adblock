@@ -35,7 +35,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
   android-native-build:
-    name: Android JNI library (${ matrix.abi }})
+    name: Android JNI library (${{ matrix.abi }})
     needs: host-tests
     runs-on: ubuntu-latest
     strategy:
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${ matrix.target }}
+          targets: ${{ matrix.target }}
       - uses: android-actions/setup-android@v4
         with:
           packages: ''
@@ -70,15 +70,15 @@ jobs:
           set -euo pipefail
           TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export PATH="$TOOLCHAIN:$PATH"
-          cargo build --release --target "${ matrix.target }}"
-          mkdir -p "dist/${ matrix.abi }}"
-          cp "target/${ matrix.target }}/release/libbrave_adblock_jni.so" "dist/${ matrix.abi }}/"
-          llvm-nm -D "dist/${ matrix.abi }}/libbrave_adblock_jni.so" | grep -E "Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_native(Create|ShouldBlock|Destroy)"
+          cargo build --release --target "${{ matrix.target }}"
+          mkdir -p "dist/${{ matrix.abi }}"
+          cp "target/${{ matrix.target }}/release/libbrave_adblock_jni.so" "dist/${{ matrix.abi }}/"
+          llvm-nm -D "dist/${{ matrix.abi }}/libbrave_adblock_jni.so" | grep -E "Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_native(Create|ShouldBlock|Destroy)"
       - name: Upload ABI library
         uses: actions/upload-artifact@v4
         with:
-          name: brave-adblock-jni-${ matrix.abi }}
-          path: native/brave-adblock-jni/dist/${ matrix.abi }}/libbrave_adblock_jni.so
+          name: brave-adblock-jni-${{ matrix.abi }}
+          path: native/brave-adblock-jni/dist/${{ matrix.abi }}/libbrave_adblock_jni.so
           if-no-files-found: error
           retention-days: 7
 
@@ -133,7 +133,7 @@ jobs:
           done
       - name: Build patched, aligned and signed APK
         env:
-          WORK_DIR: ${ github.workspace }}/build/integration
+          WORK_DIR: ${{ github.workspace }}/build/integration
         run: bash scripts/build_brave_candidate.sh
       - name: Upload YouTubeCar Brave APK candidate
         uses: actions/upload-artifact@v4
@@ -270,7 +270,7 @@ jobs:
         with:
           name: youtubecar-brave-integration-runtime-logs
           path: |
-            ${ runner.temp }}/candidate-emulator.log
-            ${ runner.temp }}/youtubecar-candidate-logcat.txt
+            ${{ runner.temp }}/candidate-emulator.log
+            ${{ runner.temp }}/youtubecar-candidate-logcat.txt
           if-no-files-found: warn
           retention-days: 14

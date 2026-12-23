@@ -32,7 +32,7 @@ replacement = r'''    var mutedAdVideo = null;
     var lastAdSkipAt = 0;
     var lastAdState = false;
     var adDomObserver = null;
-    var adMutationQueued = false;
+    var adMutationTimer = null;
     var adSkipDiagnostics = {active: false, button: '', lastAction: '', lastActionAt: 0};
     window.__YTCarAdSkipState = adSkipDiagnostics;
 
@@ -85,12 +85,22 @@ replacement = r'''    var mutedAdVideo = null;
       if (!player) return false;
       var classes = player.classList;
       if (classes && (classes.contains('ad-showing') || classes.contains('ad-interrupting'))) return true;
-      var markers = player.querySelector(
+      var markers = player.querySelectorAll(
         '.ytp-ad-player-overlay, .ytp-ad-player-overlay-instream-info, ' +
-        '.ytp-ad-preview-container, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, ' +
-        '.ytp-ad-text, .ytp-ad-module'
+        '.ytp-ad-preview-container, .ytp-ad-text'
       );
-      return !!markers;
+      for (var i = 0; i < markers.length; i++) {
+        var marker = markers[i];
+        var style;
+        try { style = window.getComputedStyle(marker); } catch (e) { continue; }
+        if (!style || style.display === 'none' || style.visibility === 'hidden' ||
+            Number(style.opacity) === 0) continue;
+        try {
+          var rect = marker.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) return true;
+        } catch (e) {}
+      }
+      return false;
     }
 
     function restoreYoutubeAdAudio(video) {
@@ -163,12 +173,13 @@ replacement = r'''    var mutedAdVideo = null;
     function installYoutubeAdObserver() {
       if (adDomObserver || !document.documentElement || typeof MutationObserver === 'undefined') return;
       adDomObserver = new MutationObserver(function () {
-        if (adMutationQueued) return;
-        adMutationQueued = true;
-        window.requestAnimationFrame(function () {
-          adMutationQueued = false;
+        if (adMutationTimer !== null) return;
+        // Coalesce high-volume YouTube DOM changes; the 250 ms poll below
+        // remains a second detection path if a mutation is missed.
+        adMutationTimer = window.setTimeout(function () {
+          adMutationTimer = null;
           handleYoutubeAds();
-        });
+        }, 120);
       });
       adDomObserver.observe(document.documentElement, {
         childList: true,

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - poc/brave-rust-jni
+      - phase3/performance-lifecycle
     paths:
       - "native/brave-adblock-jni/**"
       - "src/**"
@@ -75,7 +76,7 @@ jobs:
           cargo build --release --target "${{ matrix.target }}"
           mkdir -p "dist/${{ matrix.abi }}"
           cp "target/${{ matrix.target }}/release/libbrave_adblock_jni.so" "dist/${{ matrix.abi }}/"
-          llvm-nm -D "dist/${{ matrix.abi }}/libbrave_adblock_jni.so" | grep -E "Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_native(Create|ShouldBlock|Destroy)"
+          llvm-nm -D "dist/${{ matrix.abi }}/libbrave_adblock_jni.so" | grep -E "Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_native(Create|CreateBytes|ShouldBlock|Destroy)"
       - name: Upload ABI library
         uses: actions/upload-artifact@v4
         with:

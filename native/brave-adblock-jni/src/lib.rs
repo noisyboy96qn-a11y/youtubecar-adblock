@@ -112,7 +112,7 @@ pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeCr
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_otonoj1301_ytcar_mod_BraveAdblockNative_nativeCreateBytes(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
     rules: JByteArray,
 ) -> jlong {

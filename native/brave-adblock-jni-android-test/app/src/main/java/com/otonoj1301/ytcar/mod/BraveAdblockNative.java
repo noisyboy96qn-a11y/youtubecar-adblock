@@ -1,6 +1,8 @@
 package com.otonoj1301.ytcar.mod;
 
-/** JNI surface matching the exported functions in libbrave_adblock_jni.so. */
+import java.nio.charset.StandardCharsets;
+
+/** JNI declarations shared by the Android smoke-test harness. */
 public final class BraveAdblockNative {
     static {
         System.loadLibrary("brave_adblock_jni");
@@ -9,8 +11,8 @@ public final class BraveAdblockNative {
     private BraveAdblockNative() {}
 
     public static native long nativeCreate(String rules);
+    public static native long nativeCreateBytes(byte[] rulesUtf8);
 
-    /** Returns 1=block, 0=allow, -1=engine/request error. */
     public static native int nativeShouldBlock(
             long handle,
             String url,
@@ -19,4 +21,8 @@ public final class BraveAdblockNative {
             String method);
 
     public static native void nativeDestroy(long handle);
+
+    public static long createUtf8(String rules) {
+        return nativeCreateBytes(rules.getBytes(StandardCharsets.UTF_8));
+    }
 }

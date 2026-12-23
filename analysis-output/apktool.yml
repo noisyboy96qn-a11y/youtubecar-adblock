@@ -1,0 +1,59 @@
+!!brut.androlib.meta.MetaInfo
+apkFileName: YoutubeCar-v17-Personal-PhoneMedia-Unlocked.apk
+compressionType: false
+doNotCompress:
+- resources.arsc
+- classes.dex
+- png
+- jpg
+- assets/dexopt/baseline.prof
+- assets/dexopt/baseline.profm
+- META-INF/androidx.viewpager_viewpager.version
+- META-INF/androidx.drawerlayout_drawerlayout.version
+- META-INF/androidx.emoji2_emoji2-views-helper.version
+- META-INF/androidx.vectordrawable_vectordrawable-animated.version
+- META-INF/androidx.webkit_webkit.version
+- META-INF/androidx.profileinstaller_profileinstaller.version
+- META-INF/androidx.core_core.version
+- META-INF/androidx.versionedparcelable_versionedparcelable.version
+- META-INF/androidx.emoji2_emoji2.version
+- META-INF/androidx.media_media.version
+- META-INF/androidx.savedstate_savedstate.version
+- META-INF/androidx.tracing_tracing.version
+- META-INF/androidx.cursoradapter_cursoradapter.version
+- META-INF/androidx.annotation_annotation-experimental.version
+- META-INF/kotlinx_coroutines_core.version
+- META-INF/androidx.activity_activity.version
+- META-INF/androidx.customview_customview.version
+- META-INF/androidx.interpolator_interpolator.version
+- META-INF/androidx.loader_loader.version
+- META-INF/androidx.core_core-ktx.version
+- META-INF/kotlinx_coroutines_android.version
+- META-INF/androidx.vectordrawable_vectordrawable.version
+- META-INF/androidx.fragment_fragment.version
+- META-INF/androidx.startup_startup-runtime.version
+- META-INF/androidx.appcompat_appcompat-resources.version
+- META-INF/androidx.appcompat_appcompat.version
+isFrameworkApk: false
+packageInfo:
+  forcedPackageId: '127'
+  renameManifestPackage: null
+sdkInfo:
+  minSdkVersion: '28'
+  targetSdkVersion: '36'
+sharedLibrary: false
+sparseResources: false
+unknownFiles:
+  core-common.properties: '8'
+  app-update.properties: '8'
+  play-services-tasks.properties: '8'
+  DebugProbesKt.bin: '8'
+  play-services-basement.properties: '8'
+usesFramework:
+  ids:
+  - 1
+  tag: null
+version: 2.7.0-dirty
+versionInfo:
+  versionCode: '1'
+  versionName: 0.1.1

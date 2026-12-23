@@ -14,7 +14,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Phase 2 application adapter for Brave adblock-rust.
@@ -37,8 +36,8 @@ public final class BraveAdblockManager {
     private static final AtomicInteger STATE = new AtomicInteger(0);
     private static final AtomicLong RETRY_AFTER_MS = new AtomicLong(0L);
     private static volatile long engineHandle = 0L;
-    private static final AtomicReference<String> MAIN_FRAME_URL =
-            new AtomicReference<>("");
+    private static final WebViewFrameContextStore FRAME_CONTEXTS =
+            new WebViewFrameContextStore();
 
     private static final AtomicLong REQUESTS = new AtomicLong();
     private static final AtomicLong BLOCKED = new AtomicLong();
@@ -108,9 +107,9 @@ public final class BraveAdblockManager {
                 // Update context before subresources start. For a top-level
                 // navigation with no Referer, the document is first-party to itself.
                 sourceUrl = hasText(referer) ? referer : url;
-                MAIN_FRAME_URL.set(isWebUrl(url) ? url : "");
+                FRAME_CONTEXTS.updateMainFrameUrl(webView, isWebUrl(url) ? url : "");
             } else {
-                sourceUrl = hasText(referer) ? referer : MAIN_FRAME_URL.get();
+                sourceUrl = hasText(referer) ? referer : FRAME_CONTEXTS.getMainFrameUrl(webView);
             }
 
             if (sourceUrl == null) {

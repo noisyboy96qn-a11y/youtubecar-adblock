@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - poc/brave-rust-jni
+      - phase3/skip-ads-fallback-fix
       - phase3/performance-lifecycle
     paths:
       - "native/brave-adblock-jni/**"

@@ -23,9 +23,9 @@ public class BraveAdblockNativeSmokeTest {
             "@@||ads.example/allowed^\n";
 
     @Test
-    public void loadsNativeLibraryAndAppliesBlockAndExceptionRules() {
-        long handle = BraveAdblockNative.nativeCreate(FILTERS);
-        assertNotEquals("nativeCreate must return a valid engine handle", 0L, handle);
+    public void byteBasedInitializationAppliesBlockAndExceptionRules() {
+        long handle = BraveAdblockNative.createUtf8(FILTERS);
+        assertNotEquals("nativeCreateBytes must return a valid engine handle", 0L, handle);
 
         try {
             assertEquals(1, BraveAdblockNative.nativeShouldBlock(
@@ -61,27 +61,46 @@ public class BraveAdblockNativeSmokeTest {
     }
 
     @Test
-    public void serializesConcurrentRequestChecks() throws Exception {
-        long handle = BraveAdblockNative.nativeCreate(FILTERS);
+    public void engineAllowsConcurrentCallsWithoutApplicationWideSerialization() throws Exception {
+        long handle = BraveAdblockNative.createUtf8(FILTERS);
         assertNotEquals(0L, handle);
 
-        ExecutorService pool = Executors.newFixedThreadPool(4);
+        ExecutorService pool = Executors.newFixedThreadPool(8);
         try {
             List<Callable<Integer>> calls = new ArrayList<>();
-            for (int i = 0; i < 12; i++) {
+            for (int i = 0; i < 64; i++) {
+                final boolean expectedBlock = (i % 2) == 0;
                 calls.add(() -> BraveAdblockNative.nativeShouldBlock(
                         handle,
-                        "https://ads.example/banner.js",
+                        expectedBlock
+                                ? "https://ads.example/banner.js"
+                                : "https://cdn.example/content.js",
                         "https://publisher.example/",
                         "script",
                         "GET"));
             }
             List<Future<Integer>> results = pool.invokeAll(calls);
-            for (Future<Integer> result : results) {
-                assertEquals(1, (int) result.get());
+            for (int i = 0; i < results.size(); i++) {
+                assertEquals((i % 2) == 0 ? 1 : 0, (int) results.get(i).get());
             }
         } finally {
             pool.shutdownNow();
+            BraveAdblockNative.nativeDestroy(handle);
+        }
+    }
+
+    @Test
+    public void stringBasedCreationRemainsBackwardCompatible() {
+        long handle = BraveAdblockNative.nativeCreate(FILTERS);
+        assertNotEquals(0L, handle);
+        try {
+            assertEquals(1, BraveAdblockNative.nativeShouldBlock(
+                    handle,
+                    "https://ads.example/banner.js",
+                    "https://publisher.example/",
+                    "script",
+                    "GET"));
+        } finally {
             BraveAdblockNative.nativeDestroy(handle);
         }
     }
